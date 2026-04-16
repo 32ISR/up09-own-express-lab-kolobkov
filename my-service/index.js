@@ -94,63 +94,203 @@ app.post("/api/auth/login", (req, res) => {
 
 app.post("/api/articles", auth, (req, res) => {
     try {
-        const { title, description } = req.body
+        const { title, description, text } = req.body
 
         if (!title || !title.trim()) {
             return res
                 .status(400)
-                .json({ error: "Нужно название тега" })
+                .json({ error: "Нужно указать заголовок статьи" })
         }
 
         if (!description || !description.trim()) {
             return res
                 .status(400)
-                .json({ error: "Нужен текст статьи" })
+                .json({ error: "Нужно указать описание статьи" })
+        }
+
+        if (!text || !text.trim()) {
+            return res
+                .status(400)
+                .json({ error: "Нужно указать текст статьи" })
         }
 
         const info = db.prepare(`
-            INSERT INTO articles (title, description, createdBy)
-            VALUES (?, ?, ?)
-            `).run(title.trim(), description.trim(), req.user.id)
+            INSERT INTO articles (title, description, text, createdBy)
+            VALUES (?, ?, ?, ?)
+            `).run(title.trim(), description.trim(), text.trim(), req.user.id)
 
-        const newArticle = db
+        const newArticles = db
             .prepare("SELECT * FROM articles WHERE id = ?")
             .get(info.lastInsertRowid)
 
-        return res.status(201).json(newArticle)
-    } catch(err) {
+        return res.status(201).json(newArticles)
+    } catch(err) {console.error(err);
         return res.status(500).json({error: "Something went wrong"})
     }
 })
 
 app.post("/api/tags", auth, (req, res) => {
     try {
-        const { comment } = req.body
+        const { articlesId, title } = req.body;
+        const userId = req.user.id;
+        const article = db.prepare("SELECT * FROM articles WHERE id = ?").get(articlesId);
+        if (!article) {
+            return res.status(404).json({ error: "Такой статьи не существует" });
+        }
+
+        const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+        if (!user) {
+            return res.status(404).json({ error: "Пользователь не найден" });
+        }
+
+        if (!title || !title.trim()) {
+            return res.status(400).json({ error: "Нужно название тега" });
+        }
+        
+        const info = db.prepare(`
+            INSERT INTO tags (userId, articlesId, title)
+            VALUES (?, ?, ?)
+        `).run(userId, articlesId, title.trim() );
+
+        const newArticle = db
+            .prepare("SELECT * FROM tags WHERE id = ?")
+            .get(info.lastInsertRowid);
+
+        return res.status(201).json(newArticle);
+    } catch (err) {
+        console.error(err);
+        return res.status(500).json({ error: "Failed to create spell" });
+    }
+})
+
+app.get("/api/articles/:id", (req, res) => {
+    try {
+        const { id } = req.params
+        const article = db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+        if (!article) return res.status(404).json({ error: "Статья не найдена" })
+        const tags = db.prepare("SELECT * FROM tags WHERE articlesId = ?").all(id)
+        return res.status(200).json({ ...article, tag: tags })
+    } catch (error) {
+        console.error(error)
+        res.status(500).json({ error: "Something went wrong" })
+    }
+})
+
+app.get("/api/articles", (req, res) => {
+    try {
+        const article = db.prepare(
+            "SELECT * FROM articles ORDER BY createdAt DESC"
+        ).all()
+
+        return res.status(200).json(article)
+    } catch (err) {
+        console.error(err)
+        return res.status(500).json({ error: "Failed to fetch" })
+    }
+})
+
+app.get("/api/tags", (req, res) => {
+    try {
+        const tag = db.prepare(
+            "SELECT * FROM tags ORDER BY createdAt DESC"
+        ).all()
+
+        return res.status(200).json(tag)
+    } catch (err) {
+        console.error(err)
+        return res.status(500).json({ error: "Failed to fetch" })
+    }
+})
+
+app.put("/api/articles/:id", auth, (req, res) => {
+    try {
+        const { id } = req.params
+        const article = db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+        if (!article) {
+            return res.status(404).json({ error: "article not found" });
+        }
+        if (!(['admin'].includes(req.user.role) || req.user.id === article.createdBy)) {
+            return res
+            .status(403)
+            .json({message: 'Доступ запрещен: недостаточно прав'})
+        }
+        const newArticle = { ...article, ...req.body }
+        const updateStmt = db.prepare("UPDATE articles SET title = ?, description = ?, text = ? WHERE id = ? ")
+        const result = updateStmt.run(
+            newArticle.title,
+            newArticle.description,
+            newArticle.text,
+            id
+        );
+        const newArticleFromDB = db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+
+        res.status(200).json(newArticleFromDB);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "Failed to update article" });
+    }
+})
+
+app.put("/api/tags/:id", auth, (req, res) => {
+    try {
         const { id } = req.params
         const tag = db.prepare("SELECT * FROM tags WHERE id = ?").get(id)
         if (!tag) {
-            return res.status(404).json({ error: "Такого тега не существует" })
+            return res.status(404).json({ error: "Tags not found" });
         }
-
-        if (!comment || !comment.trim()) {
+        if (req.user.id !== tag.userId || !(['admin'].includes(req.user.role))) {
             return res
-                .status(400)
-                .json({ error: "Напишите тег" })
+            .status(403)
+            .json({message: 'Доступ запрещен: недостаточно прав'})
         }
+        const newTags = { ...tag, ...req.body }
+        const updateStmt = db.prepare("UPDATE tags SET  title = ? WHERE id = ? ")
+        const result = updateStmt.run(
+            newTags.title,
+            id
+        );
+        const newTagsFromDB = db.prepare("SELECT * FROM tags WHERE id = ?").get(id)
 
-        const info = db.prepare(`
-            INSERT INTO review (userId, tagsId, comment)
-            VALUES (?, ?, ?, ? )
-            `).run(req.user.id, id, comment.trim())
+        res.status(200).json(newTagsFromDB);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ error: "Failed to update tags" });
+    }
+})
 
-        const newTag = db
-            .prepare("SELECT * FROM tags WHERE id = ?")
-            .get(info.lastInsertRowid)
+app.delete("/api/articles/:id", auth, (req, res) => {
+    try {
+        const { id } = req.params
+        const article = db.prepare("SELECT * FROM articles WHERE id = ?").get(id)
+        if (!article) return res.status(404).json({ error: "Статья не найдена" })
+        if (req.user.id !== article.createdBy || !(['admin'].includes(req.user.role))) {
+            return res
+            .status(403)
+            .json({message: 'Доступ запрещен: недостаточно прав'})
+        }
+    db.prepare('DELETE FROM articles WHERE id = ?').run(id)
+    return res.status(200).json({ message: 'Deleted successfully' })
+    } catch (error) {
+        console.error(error)
+        res.status(500).json({ error: "Something went wrong" })
+    }
+})
 
-        return res.status(201).json(newTag)
-    } catch (err) {
-        console.error(err)
-        return res.status(500).json({ error: "Failed to create" })
+app.delete("/api/tags/:id", auth, (req, res) => {
+    try {
+        const { id } = req.params
+        const tag = db.prepare("SELECT * FROM tags WHERE id = ?").get(id)
+        if (!tag) return res.status(404).json({ error: "Тег не найден" })
+        if (!(['admin'].includes(req.user.role) || req.user.id === tag.userId)) {
+            return res
+            .status(403)
+            .json({message: 'Доступ запрещен: недостаточно прав'})
+        }
+    db.prepare('DELETE FROM tags WHERE id = ?').run(id)
+    return res.status(200).json({ message: 'Deleted successfully' })
+    } catch (error) {
+        console.error(error)
+        res.status(500).json({ error: "Something went wrong" })
     }
 })
 

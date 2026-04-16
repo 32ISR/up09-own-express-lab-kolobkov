@@ -17,6 +17,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
     description TEXT  NOT NULL,
+    text TEXT  NOT NULL,
     createdBy INTEGER NOT NULL,
     createdAt TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (createdBy) REFERENCES users(id) ON DELETE CASCADE
@@ -26,11 +27,12 @@ db.exec(`
 db.exec(`
   CREATE TABLE IF NOT EXISTS tags (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    tagsId INTEGER NOT NULL,
+    articlesId INTEGER NOT NULL,
     userId INTEGER NOT NULL,
+    title TEXT NOT NULL,
     createdAt TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (userId) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY (heroesId) REFERENCES heroes(id) ON DELETE CASCADE
+    FOREIGN KEY (articlesId) REFERENCES articles(id) ON DELETE CASCADE
   );
 `);
 
